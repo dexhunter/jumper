@@ -1,0 +1,17 @@
+[
+  {
+    "upstream_repo": "https://github.com/KingKongRobotics/jumper",
+    "head_sha": "198686eac0d188815d0943e9fee50de415edc80a",
+    "file": "tasks/jumper/common/mdp/rewards.py",
+    "function": "phase_match",
+    "bench_cmd": ".venv/bin/python osspr-intake/harness/bench.py",
+    "native_test_cmd": "MUJOCO_GL=egl .venv/bin/python -m pytest tests/test_gait_rewards.py -q",
+    "baseline_median_ms": 0.057745,
+    "baseline_noise_pct": 1.697,
+    "baseline_runs_ms": [0.058191, 0.057416, 0.057745, 0.057211, 0.057826],
+    "tests_pass_on_baseline": true,
+    "tests_summary": "18 passed, 1 warning in 5.49s; /usr/bin/time -v maximum resident set size 638632 kB",
+    "why_hot": "tripod_phase_score evaluates phase_match twice on every environment step (torch.where runs both swing groups) and five_foot_gait evaluates it three times; tripod's PPO uses num_steps_per_env=24, so 48 calls per iteration on the shipped batch of 4096 environments.",
+    "overlap_check": "Searched KingKongRobotics/jumper issues and PRs for phase_match and for 'phase match' (GitHub search total_count 0) and scanned the diff of every open and merged PR (#3, #4, #6, #7, #8, #10, #13, #14, #15). No issue or PR mentions or edits phase_match. Patches omitted by the API were binaries plus tools/course/pilots/runner.py and tools/fetch/auto.py on PR 13; those two files do not contain phase_match."
+  }
+]
