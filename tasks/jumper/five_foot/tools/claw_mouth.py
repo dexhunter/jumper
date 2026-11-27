@@ -59,7 +59,6 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from scipy.spatial import cKDTree
-from scipy.spatial.distance import cdist
 
 from tasks.jumper.common.constants import HOME, STAND_Z
 from tasks.jumper.five_foot.claw import (
@@ -225,51 +224,37 @@ def profile(model: mujoco.MjModel,
                                         MOVING_JAW[0])]
     moving = jaw_cloud(model, data, MOVING_JAW)
     fixed = jaw_cloud(model, data, FIXED_JAW)
-    # Preserve the tree's rejection of non-finite mesh coordinates.
-    if not np.isfinite(moving).all() or not np.isfinite(fixed).all():
-        cKDTree(np.vstack([moving, fixed]))
+    # A different tree layout never changes a distance. One leaf is quick to
+    # build, and it still rejects non-finite mesh coordinates.
+    cloud = np.vstack([moving, fixed])
+    drawn = cKDTree(cloud, leafsize=len(cloud), compact_nodes=False)
     geoms = _claw_geoms(model)
 
-    far = cdist(moving, hinge[None, :]).ravel()
-    outside = far > KNUCKLE_CLEAR
-    fixed_outside = fixed[cdist(fixed, hinge[None, :]).ravel() > KNUCKLE_CLEAR]
-    across = cKDTree(fixed_outside, leafsize=64,
-                     compact_nodes=False, balanced_tree=False)
-    bands = []
-    for lo in BANDS:
-        indices = np.flatnonzero(outside & (far >= lo) & (far < lo + BAND))
-        if indices.size:
-            bands.append((lo, indices))
-    if not bands:
-        return []
-    centres = []
-    original_across = None
-    minima = []
-    for lo, band_indices in bands:
-        points = moving[band_indices]
-        # A measured pair bounds the band's minimum without approximating it.
-        bound = across.query(points[::max(1, len(points) // 32)])[0].min()
-        gap, partner = across.query(points, distance_upper_bound=np.nextafter(bound, np.inf))
-        if not np.isfinite(gap).any():
-            # A zero/subnormal bound can underflow when the tree squares it.
-            gap, partner = across.query(points)
-        k = int(gap.argmin())
-        point = points[k]
-        nearest = partner[k]
-        nearest_distances = across.query(point, k=2)[0]
-        if nearest_distances[0] == nearest_distances[1]:
-            if original_across is None:
-                original_across = cKDTree(fixed_outside)
-            nearest = original_across.query(point)[1]
-        centre = 0.5 * (point + across.data[nearest])
-        centres.append(centre)
-        minima.append((float(lo), float(gap[k])))
-    # There are only a few centres; scan in C instead of building another tree.
-    distances = np.sqrt(np.minimum(cdist(centres, moving, "sqeuclidean").min(axis=1),
-                                   cdist(centres, fixed, "sqeuclidean").min(axis=1)))
+    far = np.linalg.norm(moving - hinge, axis=1)
+    moving, far = moving[far > KNUCKLE_CLEAR], far[far > KNUCKLE_CLEAR]
+    fixed = fixed[np.linalg.norm(fixed - hinge, axis=1) > KNUCKLE_CLEAR]
+    across = cKDTree(fixed, compact_nodes=False, balanced_tree=False)
+
     out = []
-    for (lo, gap), centre, distance in zip(minima, centres, distances):
-        out.append((lo, gap, float(distance), room(model, data, centre, geoms)))
+    for lo in BANDS:
+        band = (far >= lo) & (far < lo + BAND)
+        if not band.any():
+            continue
+        points = moving[band]
+        # A few measured gaps bound the narrowest one, so the full search can
+        # stop early; every distance it returns is still exact. The 1e-9 keeps
+        # the bound itself inside the limit.
+        bound = across.query(points[::256])[0].min()
+        bound = across.query(points[::16], distance_upper_bound=bound + 1e-9)[0].min()
+        gap = across.query(points, distance_upper_bound=bound + 1e-9)[0]
+        k = int(gap.argmin())
+        near, partner = across.query(points[k], k=2)
+        if near[0] == near[1]:
+            # Equal distances: the original tree layout picks the partner.
+            partner = cKDTree(fixed).query(points[k], k=[1])[1]
+        centre = 0.5 * (points[k] + fixed[partner[0]])
+        out.append((float(lo), float(gap[k]), float(drawn.query(centre)[0]),
+                    room(model, data, centre, geoms)))
     return out
 
 
